@@ -31,16 +31,20 @@ defmodule SymphonyElixir.TestSupport do
             "symphony-elixir-workflow-#{System.unique_integer([:positive])}"
           )
 
-        if pid = Process.whereis(SymphonyElixir.Orchestrator) do
-          SymphonyElixir.TestSupport.pause_default_poll(pid)
-        end
-
         File.mkdir_p!(workflow_root)
         workflow_file = Path.join(workflow_root, "WORKFLOW.md")
         write_workflow_file!(workflow_file)
         Workflow.set_workflow_file_path(workflow_file)
         if Process.whereis(SymphonyElixir.WorkflowStore), do: SymphonyElixir.WorkflowStore.force_reload()
         stop_default_http_server()
+        # 長い回帰試験中に、既定の poll が別テストの不正設定を読まないようにする。
+        # 個々の Orchestrator 試験は専用プロセスと明示的な tick を使う。
+        if pid = Process.whereis(SymphonyElixir.Orchestrator) do
+          :sys.replace_state(pid, fn state ->
+            if state.tick_timer_ref, do: Process.cancel_timer(state.tick_timer_ref)
+            %{state | tick_timer_ref: nil, tick_token: nil, next_poll_due_at_ms: nil}
+          end)
+        end
 
         on_exit(fn ->
           Application.delete_env(:symphony_elixir, :workflow_file_path)
@@ -52,24 +56,6 @@ defmodule SymphonyElixir.TestSupport do
 
         :ok
       end
-    end
-  end
-
-  # tick の直後は :run_poll_cycle が既に予約されている。前の設定で処理が
-  # 終わるのを待ち、次の tick を止めてから各テストの設定を読み込む。
-  @spec pause_default_poll(pid()) :: :ok
-  def pause_default_poll(pid) do
-    state =
-      :sys.replace_state(pid, fn state ->
-        if state.tick_timer_ref, do: Process.cancel_timer(state.tick_timer_ref)
-        %{state | tick_timer_ref: nil, tick_token: nil, next_poll_due_at_ms: nil}
-      end)
-
-    if state.poll_check_in_progress do
-      Process.sleep(10)
-      pause_default_poll(pid)
-    else
-      :ok
     end
   end
 
