@@ -154,6 +154,10 @@ codex:
 ```
 
 - If `WORKFLOW.md` is missing or has invalid YAML at startup, Symphony does not boot.
+- 起動後は、各処理が最後に正常に読み込んだ設定を ETS から直接参照します。
+  `WorkflowStore` は確認が終わってから1秒後に次の確認を始めます。ファイルの読み取りが遅い間も
+  既存の設定で処理を続け、変更は読み込みに成功した時点で反映します。
+  テストなどで書き込み直後の反映が必要な場合は `WorkflowStore.force_reload/0` を呼びます。
 - If a later reload fails, Symphony keeps running with the last known good workflow and logs the
   reload error until the file is fixed.
 - `server.port` or CLI `--port` enables the optional Phoenix LiveView dashboard and JSON API at

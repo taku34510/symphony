@@ -88,6 +88,7 @@ defmodule SymphonyElixir.ThreadLifecycleTest do
     {:ok, another_review} = ThreadLifecycle.prepare(workspace, %{issue | state: "AI Review"})
     assert another_review.thread_id == nil
     File.write!(Workflow.workflow_file_path(), File.read!(Workflow.workflow_file_path()) <> "\nNew workflow rule")
+    :ok = WorkflowStore.force_reload()
     {:ok, resumed} = ThreadLifecycle.prepare(workspace, issue)
     {:ok, resumed} = ThreadLifecycle.attach(resumed, "implementation-1")
     assert ThreadLifecycle.prompt(resumed, "UPDATED") =~ "UPDATED"
@@ -226,9 +227,11 @@ defmodule SymphonyElixir.ThreadLifecycleTest do
     {:ok, _} = ThreadLifecycle.prepare(context.workspace, %{context.issue | state: "Rework"})
     config_text = File.read!(Workflow.workflow_file_path())
     File.write!(Workflow.workflow_file_path(), String.replace(config_text, "mkdir -p .git", "exit 1"))
+    :ok = WorkflowStore.force_reload()
     assert {:error, _} = ThreadLifecycle.prepare(context.workspace, %{context.issue | state: "Design"})
     assert {:error, :rework_requires_design} = ThreadLifecycle.prepare(context.workspace, context.issue)
     File.write!(Workflow.workflow_file_path(), config_text)
+    :ok = WorkflowStore.force_reload()
     assert {:ok, fresh} = ThreadLifecycle.prepare(context.workspace, %{context.issue | state: "Design"})
     assert fresh.thread_id == nil
     refute fresh.state["attempt"] == state.state["attempt"]
@@ -239,6 +242,7 @@ defmodule SymphonyElixir.ThreadLifecycleTest do
     text = File.read!(Workflow.workflow_file_path())
     text = Regex.replace(~r/^  command:.*$/m, text, "  command: \"#{command}\"")
     File.write!(Workflow.workflow_file_path(), text)
+    :ok = WorkflowStore.force_reload()
   end
 
   test "persistent state refuses corrupt counters, wrong issues and unsafe storage", context do
@@ -318,17 +322,20 @@ defmodule SymphonyElixir.ThreadLifecycleTest do
       "  sandbox_by_state:\n    Implementation:\n      thread_sandbox: danger-full-access\n      turn_sandbox_policy: {type: dangerFullAccess}\n    AI Review:\n      thread_sandbox: danger-full-access\n      turn_sandbox_policy: {type: dangerFullAccess}\n"
 
     File.write!(Workflow.workflow_file_path(), String.replace(text, "codex:\n", "codex:\n" <> overrides))
+    :ok = WorkflowStore.force_reload()
     stop = fn _ -> {:ok, [%{context.issue | state: "Human Review"}]} end
 
     continue = fn _ ->
       # 実行途中の設定変更は次の実行まで反映しない。
       File.write!(Workflow.workflow_file_path(), text)
+      :ok = WorkflowStore.force_reload()
       {:ok, [context.issue]}
     end
 
     assert :ok = AgentRunner.run(context.issue, nil, issue_state_fetcher: continue, max_turns: 2)
     assert :ok = AgentRunner.run(context.issue, nil, issue_state_fetcher: stop)
     File.write!(Workflow.workflow_file_path(), String.replace(text, "codex:\n", "codex:\n" <> overrides))
+    :ok = WorkflowStore.force_reload()
     assert :ok = AgentRunner.run(%{context.issue | state: "AI Review"}, nil, issue_state_fetcher: stop)
     configure_runner(context, "missing")
     assert :ok = AgentRunner.run(context.issue, nil, issue_state_fetcher: stop)

@@ -101,6 +101,24 @@ defmodule SymphonyElixir.ExtensionsTest do
     :ok
   end
 
+  test "workflow reads remain available while the reload process is blocked" do
+    ensure_workflow_store_running()
+    assert {:ok, before_reload} = Workflow.current()
+    pid = Process.whereis(WorkflowStore)
+    :sys.suspend(pid)
+
+    try do
+      File.write!(Workflow.workflow_file_path(), "Updated prompt")
+      send(pid, :poll)
+      readers = for _ <- 1..16, do: Task.async(fn -> Workflow.current() end)
+      assert Enum.all?(Task.await_many(readers, 1_000), &(&1 == {:ok, before_reload}))
+    after
+      :sys.resume(pid)
+    end
+
+    assert_eventually(fn -> match?({:ok, %{prompt: "Updated prompt"}}, Workflow.current()) end)
+  end
+
   test "workflow store reloads changes, keeps last good workflow, and falls back when stopped" do
     ensure_workflow_store_running()
     assert {:ok, %{prompt: "You are an agent for this repository."}} = Workflow.current()
